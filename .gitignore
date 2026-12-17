@@ -1,0 +1,20 @@
+# Окружение Python и кэш
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Настройки IDE и ОС
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Сырые данные и локальные дампы
+data/
+*.jsonl
+*.parquet
+
+# Секреты и переменные окружения
+.env
+*.env
