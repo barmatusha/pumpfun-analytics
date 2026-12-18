@@ -100,9 +100,55 @@ python -m pytest tests/test_antifraud_scoring.py
 python spark_jobs/antifraud_scoring.py --lookback-hours 24
 ```
 
+## Этап 4: Оркестрация в Airflow (DQ-проверки, Helius RPC и сводки)
+
+Оркестрация вынесена в отдельный Docker Compose-стек (`airflow/docker-compose.airflow.yml`) с кастомным образом (`airflow/Dockerfile`), в котором предустановлены `clickhouse-connect` и `python-dotenv`. Контейнеры Airflow подключаются к сети ClickHouse (`pumpfun-analytics_default`), используют `CLICKHOUSE_HOST=pump-clickhouse` и читают ключи Helius из корневого `.env` через `${HELIUS_API_KEY:-}` и `${HELIUS_RPC_URL:-}`.
+
+### Состав и DAG'и
+* `airflow/dags/pumpfun_quality_and_scoring_dag.py` (`pumpfun_quality_and_enrichment`):
+  * `check_clickhouse_dq` — проверка качества данных и свежести таблиц ClickHouse (`check_clickhouse_dq.py --allow-stale-raw`).
+  * `enrich_suspicious_devs_helius` — обогащение профилей разработчиков через Helius RPC (если заданы `HELIUS_API_KEY` / `HELIUS_RPC_URL`).
+* `airflow/dags/pumpfun_daily_dev_clusters_dag.py` (`pumpfun_daily_dev_clusters_summary`):
+  * `log_dev_reputation_and_funding_counts` — логирование актуальных счётчиков по `dev_reputation` и `dev_funding_profiles`.
+
+### Конфигурация окружения (`.env`)
+Секреты хранятся в корневом `.env` (файл в `.gitignore`, не коммитится) и подставляются при запуске Compose:
+* `HELIUS_API_KEY`
+* `HELIUS_RPC_URL`
+* Параметры подключения ClickHouse (для контейнеров Airflow в Compose жёстко задаётся `CLICKHOUSE_HOST=pump-clickhouse`, чтобы не перехватывался `localhost`).
+
+### Запуск и подключение к сети ClickHouse
+
+```powershell
+# 1. Проверить имя сети контейнера ClickHouse
+docker inspect --format='{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' pump-clickhouse
+
+# 2. Поднять стек Airflow с корневым .env
+docker compose --env-file .env -f airflow/docker-compose.airflow.yml up -d --force-recreate
+
+# 3. Если сеть не закреплена как external в Compose, подключить контейнеры Airflow к сети ClickHouse
+docker network connect pumpfun-analytics_default pump-airflow-scheduler
+docker network connect pumpfun-analytics_default pump-airflow-web
+```
+
+### Проверки
+
+```powershell
+# Проверка DNS и доступа к ClickHouse из контейнера Airflow
+docker exec pump-airflow-scheduler getent hosts pump-clickhouse
+
+# Проверка проброса переменных Helius и хоста ClickHouse
+docker exec pump-airflow-scheduler printenv HELIUS_API_KEY
+docker exec pump-airflow-scheduler printenv CLICKHOUSE_HOST
+```
+
+* В Airflow UI (`http://localhost:8080`) вручную прогнать оба DAG'а:
+  * `pumpfun_quality_and_enrichment` — обе задачи (`check_clickhouse_dq`, `enrich_suspicious_devs_helius`) в статусе `success`.
+  * `pumpfun_daily_dev_clusters_summary` — `log_dev_reputation_and_funding_counts` в статусе `success` с выводом счётчиков по `dev_reputation` и `dev_funding_profiles`.
+
 ## Статус разработки
 - [x] Этап 1: Разведка WebSocket-потока и детектор ранних аномалий
 - [x] Этап 2: Горячий контур Redpanda + ClickHouse + Redis
 - [x] Этап 3: Антифрод-ядро и скоринг риска на PySpark
-- [ ] Этап 4: Оркестрация пайплайнов в Airflow и обогащение через RPC
+- [x] Этап 4: Оркестрация пайплайнов в Airflow и обогащение через RPC
 - [ ] Этап 5: Бэкенд API и веб-дашборд со сканером монет
