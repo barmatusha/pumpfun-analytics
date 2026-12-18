@@ -2,3 +2,6 @@ websockets>=13.0
 aiokafka>=0.13.0
 redis>=5.2.0
 python-dotenv>=1.0.1
+pyspark>=3.5.3
+clickhouse-connect>=0.8.0
+pytest>=8.0.0
