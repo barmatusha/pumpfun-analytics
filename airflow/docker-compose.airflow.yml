@@ -57,7 +57,7 @@ services:
       AIRFLOW__WEBSERVER__WEB_SERVER_WORKER_TIMEOUT: "120"
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-airflow}@postgres-airflow:5432/${AIRFLOW_DB_NAME:-airflow}
-      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-pump-clickhouse}
+      CLICKHOUSE_HOST: pump-clickhouse
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pump_user}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-pump_pass}
@@ -87,7 +87,7 @@ services:
       AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY:-pumpfun-local-airflow-secret-key-2026}
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-airflow}:${AIRFLOW_DB_PASSWORD:-airflow}@postgres-airflow:5432/${AIRFLOW_DB_NAME:-airflow}
-      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-pump-clickhouse}
+      CLICKHOUSE_HOST: pump-clickhouse
       CLICKHOUSE_HTTP_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-pump_user}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-pump_pass}
