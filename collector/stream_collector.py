@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import os
 import time
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -9,7 +10,10 @@ from typing import Any
 
 import websockets
 from aiokafka import AIOKafkaProducer
+from dotenv import load_dotenv
 from redis.asyncio import Redis
+
+load_dotenv()
 
 ENDPOINTS = {
     "pumpdev": "wss://pumpdev.io/ws",
@@ -23,6 +27,14 @@ class WatchSlot:
     creator: str
     created_at_monotonic: float
     created_at_ms: int
+
+
+def build_ws_url(provider: str, api_key: str | None) -> str:
+    base_url = ENDPOINTS[provider]
+    if not api_key:
+        return base_url
+    param_name = "key" if provider == "pumpdev" else "api-key"
+    return f"{base_url}?{param_name}={api_key}"
 
 
 def utc_now_ms() -> int:
@@ -61,7 +73,6 @@ def normalize_event(payload: dict[str, Any], provider: str, event_kind: str, ing
     v_tok = to_float(payload.get("vTokensInBondingCurve"))
     spot_price = (v_sol / v_tok) if v_tok > 0 else 0.0
 
-    # В create объем стартового выкупа лежит в initialBuy, а в trade — в tokenAmount
     raw_token_amount = payload.get("initialBuy") if event_kind == "create" else payload.get("tokenAmount")
     raw_quote_amount = (
         payload.get("initialQuoteAmount")
@@ -118,7 +129,6 @@ async def push_redis_pulse(redis_client: Redis, row: dict[str, Any]) -> None:
 
     pipe.expire(bucket_key, 120)
 
-    # Компактный пакет для мгновенной трансляции на фронтенд через FastAPI WebSocket/SSE
     live_tick = {
         "ts_ms": row["ingested_at_ms"],
         "kind": event_kind,
@@ -141,8 +151,9 @@ async def stream_loop(
     kafka_topic: str,
     redis_url: str,
 ) -> None:
-    base_url = ENDPOINTS[provider]
-    ws_url = f"{base_url}?api-key={api_key}" if api_key else base_url
+    ws_url = build_ws_url(provider, api_key)
+    auth_mode = "API-ключ активен" if api_key else "анонимный режим"
+    print(f"[AUTH] Провайдер: {provider} ({auth_mode})")
 
     producer = AIOKafkaProducer(
         bootstrap_servers=kafka_bootstrap,
@@ -193,8 +204,12 @@ async def stream_loop(
 
                         event_kind = classify_event(payload)
                         if event_kind in ("service", "unknown"):
-                            if "errors" in payload or "error" in str(payload.get("message", "")).lower():
-                                print(f"[PROVIDER MSG] {payload}")
+                            msg_text = str(payload).lower()
+                            if any(
+                                w in msg_text
+                                for w in ("error", "quota", "limit", "invalid", "exceeded", "unauthorized")
+                            ):
+                                print(f"[PROVIDER WARN] {payload}")
                             counters[event_kind] += 1
                             continue
 
@@ -203,7 +218,6 @@ async def stream_loop(
                         if not mint:
                             continue
 
-                        # Ротация подписок на сделки новых токенов
                         if event_kind == "create" and max_tracked_tokens > 0:
                             slot_obj = WatchSlot(
                                 mint=mint,
@@ -216,11 +230,12 @@ async def stream_loop(
                                 await ws.send(json.dumps({"method": "subscribeTokenTrade", "keys": [mint]}))
                             elif (now_mono - active_slots[0].created_at_monotonic) >= min_watch_sec:
                                 expired = active_slots.popleft()
-                                await ws.send(json.dumps({"method": "unsubscribeTokenTrade", "keys": [expired.mint]}))
+                                await ws.send(
+                                    json.dumps({"method": "unsubscribeTokenTrade", "keys": [expired.mint]})
+                                )
                                 active_slots.append(slot_obj)
                                 await ws.send(json.dumps({"method": "subscribeTokenTrade", "keys": [mint]}))
 
-                        # Публикация в Redpanda (партиционирование по mint) и пульс в Redis
                         await producer.send(kafka_topic, value=row, key=mint.encode("utf-8"))
                         await push_redis_pulse(redis_client, row)
 
@@ -252,8 +267,8 @@ async def stream_loop(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Pump.fun Live Stream Collector -> Redpanda & Redis")
     parser.add_argument("--provider", choices=["pumpdev", "pumpportal"], default="pumpdev")
-    parser.add_argument("--api-key", default=None)
-    parser.add_argument("--max-tokens", type=int, default=5)
+    parser.add_argument("--api-key", default=None, help="Переопределить ключ из .env")
+    parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument("--min-watch-sec", type=float, default=20.0)
     parser.add_argument("--kafka-bootstrap", default="localhost:19092")
     parser.add_argument("--kafka-topic", default="pump_events")
@@ -263,12 +278,21 @@ def parse_args() -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = parse_args()
-    effective_max = 0 if (args.provider == "pumpportal" and not args.api_key) else args.max_tokens
+    env_key = os.getenv("PUMPDEV_API_KEY") if args.provider == "pumpdev" else os.getenv("PUMPPORTAL_API_KEY")
+    resolved_key = (args.api_key or env_key or "").strip() or None
+
+    if args.max_tokens is not None:
+        effective_max = args.max_tokens
+    elif args.provider == "pumpportal" and not resolved_key:
+        effective_max = 0
+    else:
+        effective_max = 15 if resolved_key else 5
+
     try:
         asyncio.run(
             stream_loop(
                 provider=args.provider,
-                api_key=args.api_key,
+                api_key=resolved_key,
                 max_tracked_tokens=effective_max,
                 min_watch_sec=args.min_watch_sec,
                 kafka_bootstrap=args.kafka_bootstrap,
