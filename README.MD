@@ -189,6 +189,34 @@ python -m streamlit run frontend/dashboard.py
 python collector\stream_collector.py
 ```
 
+### Запуск API и дашборда через Docker Compose
+
+Сервисы `api` (`pump-api`) и `frontend` (`pump-dashboard`) упакованы в собственные образы (`api/Dockerfile`, `frontend/Dockerfile`) и подключаются к общей сети Compose рядом с `clickhouse`, `redis` и `redpanda`.
+
+#### Сборка и старт
+
+```powershell
+docker compose config --quiet
+docker compose up -d --build clickhouse api frontend
+docker compose ps
+```
+
+#### Проверка доступности
+
+- Swagger / OpenAPI: `http://127.0.0.1:8000/docs`
+- Проверка здоровья API:
+
+```powershell
+Invoke-RestMethod -Uri "[http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)" | ConvertTo-Json -Depth 4
+```
+
+- Дашборд Streamlit: `http://localhost:8501`
+
+#### Ключевые нюансы конфигурации
+
+- **Внутренняя сеть Compose:** `frontend` обращается к бэкенду по имени сервиса (`API_BASE_URL=http://api:8000`), а `api` — к базам по `clickhouse` и `redis`.
+- **Healthcheck ClickHouse:** проверка настроена по `127.0.0.1:8123/ping`, чтобы избежать отказа подключения при обращении к IPv6 `localhost` (`[::1]`).
+- **Порты на хосте:** перед запуском контейнеров останови локальные `uvicorn` (`8000`) и `streamlit` (`8501`), если они запущены из `.venv`.
 
 ## Статус разработки
 - [x] Этап 1: Разведка WebSocket-потока и детектор ранних аномалий
