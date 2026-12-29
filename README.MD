@@ -146,9 +146,53 @@ docker exec pump-airflow-scheduler printenv CLICKHOUSE_HOST
   * `pumpfun_quality_and_enrichment` — обе задачи (`check_clickhouse_dq`, `enrich_suspicious_devs_helius`) в статусе `success`.
   * `pumpfun_daily_dev_clusters_summary` — `log_dev_reputation_and_funding_counts` в статусе `success` с выводом счётчиков по `dev_reputation` и `dev_funding_profiles`.
 
+## Этап 5: FastAPI Backend и Streamlit + Plotly Dashboard
+
+На этом этапе добавлены REST API поверх витрин ClickHouse/Redis и веб-дашборд для мониторинга потока, антифрод-скоринга токенов и кластеров финансирования создателей (Helius RPC).
+
+### Структура
+
+* `api/` — FastAPI (`config.py`, `db.py`, `main.py`, роутеры `health`, `metrics`, `tokens`, `devs`), `requirements.txt`.
+* `frontend/` — клиент `api_client.py` и дашборд `dashboard.py` (Streamlit + Plotly), `requirements.txt`.
+
+### Эндпоинты API
+
+* `GET /health` — проверка доступности ClickHouse и Redis.
+* `GET /metrics/summary` — общие KPI по базе.
+* `GET /metrics/stream` — секундный поток из `metrics_1s` (`AggregatingMergeTree`, `GROUP BY` + `uniqMerge`).
+* `GET /tokens/top`, `GET /tokens/risks`, `GET /tokens/{mint}/candles` — лидеры, антифрод-скоринг и минутные свечи OHLCV (`candles_1m`, формат цен `.9f` в SOL).
+* `GET /devs/suspicious`, `GET /devs/clusters` — репутация создателей (`FINAL`, алиас `AS d` до `FINAL`) и кластеры доноров Helius.
+
+### Локальный запуск (из корня репозитория, активен `.venv`)
+
+1. Зависимости (один раз):
+
+```powershell
+python -m pip install -r api/requirements.txt -r frontend/requirements.txt
+```
+
+2. FastAPI (`http://127.0.0.1:8000/docs`):
+
+```powershell
+python -m uvicorn app.main:app --app-dir api --reload --host 127.0.0.1 --port 8000
+```
+
+3. Streamlit (`http://localhost:8501`):
+
+```powershell
+python -m streamlit run frontend/dashboard.py
+```
+
+4. Опционально — живой поток на минуту:
+
+```powershell
+python collector\stream_collector.py
+```
+
+
 ## Статус разработки
 - [x] Этап 1: Разведка WebSocket-потока и детектор ранних аномалий
 - [x] Этап 2: Горячий контур Redpanda + ClickHouse + Redis
 - [x] Этап 3: Антифрод-ядро и скоринг риска на PySpark
 - [x] Этап 4: Оркестрация пайплайнов в Airflow и обогащение через RPC
-- [ ] Этап 5: Бэкенд API и веб-дашборд со сканером монет
+- [x] Этап 5: Бэкенд API и веб-дашборд со сканером монет
